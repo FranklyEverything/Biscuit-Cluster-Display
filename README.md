@@ -8,8 +8,8 @@ The included configuration matches the tested build:
 
 - ESP32-S3 N16R8 development board (16 MB flash, 8 MB octal PSRAM)
 - Waveshare 1.69-inch ST7789V2, 240 × 280
-- 2S lithium pack, approximately 8.3 V when full
-- 2:1 battery-sense divider feeding GPIO 5
+- 1S lithium pack (3.7 V nominal, 6300 mAh, 4.2 V when full)
+- 200 kΩ / 100 kΩ battery-sense divider feeding GPIO 5
 - PlatformIO with Arduino-ESP32 and TFT_eSPI
 
 ![Biscuit logo](assets/biscuit-logo-turntable.gif)
@@ -78,51 +78,44 @@ The ADC voltage is:
 Vadc = Vbattery × R_BOTTOM / (R_TOP + R_BOTTOM)
 ```
 
-### Tested 2S configuration
+### Tested 1S configuration (3.7 V pack)
 
-The default configuration models `R_TOP` as twice `R_BOTTOM`; for example,
-200 kΩ and 100 kΩ. An assembled-unit calibration corrects the observed
-8.30 V battery / 2.70 V ADC readings. Enter your actual resistor measurements
-in [`include/user_config.h`](include/user_config.h) for best accuracy.
+`R_TOP` = 200 kΩ, `R_BOTTOM` = 100 kΩ. A 3.0 – 4.2 V pack then puts about
+1.0 – 1.4 V on GPIO 5. The firmware picks the ADC range automatically from
+`BATTERY_SERIES_CELLS` and the divider (6 dB here), and converts voltage to
+charge with a per-cell lithium discharge table in
+[`include/user_config.h`](include/user_config.h).
 
-### Nominal 12 V / 3S configuration
+### Other packs
 
-For a 3S lithium pack that reaches 12.6 V, a safer example is:
+- **2S (8.4 V full):** same divider, set `BATTERY_SERIES_CELLS = 2`.
+- **3S (12.6 V full):** `R_TOP = 100 kΩ`, `R_BOTTOM = 22 kΩ`,
+  `BATTERY_CALIBRATION = 1.0f`, `BATTERY_SERIES_CELLS = 3`.
 
-- `R_TOP = 100 kΩ`
-- `R_BOTTOM = 22 kΩ`
-- Optional 100 nF capacitor from GPIO 5 to GND, close to the ESP32
-
-This produces about 2.27 V at the ADC from 12.6 V and about 2.60 V from
-14.4 V. Change only these settings in `include/user_config.h`:
-
-```cpp
-constexpr float BATTERY_R_TOP_OHMS = 100000.0f;
-constexpr float BATTERY_R_BOTTOM_OHMS = 22000.0f;
-constexpr float BATTERY_CALIBRATION = 1.0f;
-constexpr float BATTERY_EMPTY_VOLTS = 9.90f;
-constexpr float BATTERY_FULL_VOLTS = 12.60f;
-constexpr const char* BATTERY_LABEL = "3S PACK";
-```
-
-Measure the completed divider before connecting GPIO 5. If the battery system
-can exceed 14.4 V, recalculate the divider for its true maximum voltage.
+Measure the completed divider before connecting GPIO 5, and recalculate it
+if the battery system can exceed the voltage you designed for.
 
 ## Calibration
 
-1. Fully charge the pack.
-2. Measure battery voltage with a reliable multimeter.
-3. Measure GPIO 5 to GND.
-4. Calculate:
+No rebuild is needed. With the battery connected:
 
-```text
-measured_ratio = Vbattery / Vgpio5
-ideal_ratio = (R_TOP + R_BOTTOM) / R_BOTTOM
-BATTERY_CALIBRATION = measured_ratio / ideal_ratio
-```
+1. Measure the pack voltage with a multimeter.
+2. Open the board's UART serial port at 115200 baud.
+3. Send `cal 3.87` (the voltage you measured). The trim is saved in flash.
 
-The firmware uses median sampling, exponential smoothing, 0.05 V display
-steps, and percentage hysteresis to reduce ADC jitter.
+`status` prints the current reading and `cal reset` clears the trim. A status
+line is also printed every 5 seconds.
+
+The firmware takes one conversion every half second (faster sampling loads
+the high-resistance divider and reads low), drops the highest and lowest of
+every four, smooths the result, and shows 0.01 V steps. `diag` prints
+wiring diagnostics. The
+percentage only changes after a full point of movement. Every few seconds it
+also checks that a pack is really attached; with the sense wire loose the
+screen shows NOT CONNECTED instead of a made-up level.
+
+The percentage is estimated from voltage, so it reads a little low while the
+cluster is drawing heavy current and a little high while charging.
 
 ## Build and upload
 
